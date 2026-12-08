@@ -1353,6 +1353,49 @@ async def _chat_event_stream(
             if decision.mode == QueryMode.UTILITY
             else "Hi! How can I help?"
         )
+        # Fast replies must have the same durable history as generated answers.
+        # Save before publishing success so the sidebar can immediately reload.
+        def save_fast_turn():
+            if not resolved_user_id:
+                raise RuntimeError("Durable chat storage is required.")
+            ensure_conversation(
+                settings,
+                conversation_id=conversation_id,
+                user_id=resolved_user_id,
+                question=question,
+                workspace_id=workspace_id,
+                project_id=project_id,
+                conversation_type=conversation_type,
+            )
+            metadata = {
+                "doc_id": doc_id,
+                "workspace_id": workspace_id,
+                "chat_mode": chat_mode or "auto",
+                "mode": decision.mode.value,
+                "route": decision.model_dump(mode="json"),
+                "plan": plan.model_dump(mode="json"),
+                "web_sources": [],
+                "knowledge_sources": [],
+            }
+            for role, content in (("user", question), ("assistant", answer_text)):
+                message_id = save_postgres_message(
+                    settings,
+                    conversation_id=conversation_id,
+                    user_id=resolved_user_id,
+                    role=role,
+                    content=content,
+                    metadata=metadata,
+                )
+                if not message_id:
+                    raise RuntimeError("Chat message was not saved.")
+            return message_id
+
+        try:
+            assistant_message_id = await asyncio.to_thread(save_fast_turn)
+        except Exception:
+            logger.exception("Fast reply history persistence failed")
+            yield sse("error", {"message": "Conversation storage is temporarily unavailable. Please retry.", "retryable": True})
+            return
         yield sse(
             "step.started",
             {
@@ -1371,6 +1414,7 @@ async def _chat_event_stream(
                 "plan": plan.model_dump(mode="json"),
                 "total_ms": round((time.perf_counter() - pipeline_start) * 1000, 2),
                 "web_sources": [],
+                "message_id": assistant_message_id,
             },
         )
         return

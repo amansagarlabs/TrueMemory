@@ -216,8 +216,7 @@ export function ChatAppSidebar({
       if (items.some((item) => !item.is_pinned)) setRecentHistoryOpen(true);
       setHasMoreRecents(items.length >= recentLimitRef.current);
     } catch {
-      setRecentChats([]);
-      setHasMoreRecents(false);
+      setConversationActionError("Recent chats could not be loaded. Please retry.");
     } finally {
       setLoading(false);
     }
@@ -803,7 +802,7 @@ export function ChatAppSidebar({
                       </div>
                     ) : (
                       <p className="px-2 py-2 text-[11px] leading-5 text-sidebar-foreground/40">
-                        No saved chats yet.
+                        {conversationActionError ? "Chat history is temporarily unavailable." : "No saved chats yet."}
                       </p>
                     )}
 
