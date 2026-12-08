@@ -108,7 +108,7 @@ import {
 } from "@/services/agent-skills";
 import { toast } from "sonner";
 import { loadAuthUser } from "@/lib/auth";
-import { getChatFailureMessage, isAIConfigurationError } from "@/lib/chat-errors";
+import { getChatFailureMessage, getHistoryFailureMessage, isAIConfigurationError } from "@/lib/chat-errors";
 import { loadActiveWorkspaceId, saveActiveWorkspaceId } from "@/lib/workspaces";
 import {
   ACTIVE_PROJECT_CHANGED_EVENT,
@@ -903,6 +903,8 @@ export default function ChatInterface() {
   const promptQueueRef = useRef<QueuedPrompt[]>([]);
   const dispatchNextQueuedPromptRef = useRef<() => void>(() => undefined);
   const openConversationRef = useRef<(conversationId: string) => Promise<void>>(async () => undefined);
+  const activeConversationIdRef = useRef<string | null>(null);
+  const conversationRestoreVersionRef = useRef(0);
   const serviceMenuRef = useRef<HTMLDivElement>(null);
   const serviceMenuButtonRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1004,6 +1006,8 @@ export default function ChatInterface() {
       window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
       setMessages([]);
       clearPromptQueue();
+      activeConversationIdRef.current = null;
+      conversationRestoreVersionRef.current += 1;
       setCurrentConversationId(null);
       resetConversationId();
       setFastMode(false);
@@ -1033,6 +1037,8 @@ export default function ChatInterface() {
     window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
     setMessages([]);
     clearPromptQueue();
+    activeConversationIdRef.current = null;
+    conversationRestoreVersionRef.current += 1;
     setCurrentConversationId(null);
     resetConversationId();
     setFastMode(false);
@@ -1930,10 +1936,12 @@ export default function ChatInterface() {
   }
 
   async function openConversation(conversationId: string) {
+    const restoreVersion = ++conversationRestoreVersionRef.current;
     isRestoringConversationRef.current = true;
     setLoadingConversationId(conversationId);
     try {
       const items = await fetchConversationMessages(conversationId);
+      if (restoreVersion !== conversationRestoreVersionRef.current) return;
       const nextMessages: Message[] = items
         .filter(
           (item): item is typeof item & { role: "user" | "assistant" } =>
@@ -2017,6 +2025,7 @@ export default function ChatInterface() {
         }));
       setMessages(nextMessages);
       clearPromptQueue();
+      activeConversationIdRef.current = conversationId;
       setCurrentConversationId(conversationId);
       setConversationId(conversationId);
       setInlineError(null);
@@ -2028,12 +2037,11 @@ export default function ChatInterface() {
       shouldFollowThreadRef.current = true;
       setShowScrollToBottom(false);
     } catch (error) {
+      if (restoreVersion !== conversationRestoreVersionRef.current) return;
       isRestoringConversationRef.current = false;
-      setInlineError(
-        error instanceof Error ? error.message : "Could not load conversation history.",
-      );
+      setInlineError(getHistoryFailureMessage(error));
     } finally {
-      setLoadingConversationId(null);
+      if (restoreVersion === conversationRestoreVersionRef.current) setLoadingConversationId(null);
     }
   }
   openConversationRef.current = openConversation;
@@ -2045,11 +2053,15 @@ export default function ChatInterface() {
     // the conversation saved for this browser session instead of showing a
     // blank composer.
     const conversationToRestore = linkedConversationId || loadConversationId();
-    if (!conversationToRestore) return;
-
-    const openFromUrl = window.setTimeout(() => {
-      void openConversationRef.current(conversationToRestore);
-    }, 0);
+    // Sending a turn updates the URL. Do not restore that active conversation
+    // over its in-flight answer, even if React handles the URL update later.
+    const openFromUrl = conversationToRestore && conversationToRestore !== activeConversationIdRef.current
+      ? window.setTimeout(() => {
+          if (conversationToRestore !== activeConversationIdRef.current && !queryAbortRef.current) {
+            void openConversationRef.current(conversationToRestore);
+          }
+        }, 0)
+      : null;
 
     function handleNewChat() {
       isRestoringConversationRef.current = false;
@@ -2057,6 +2069,8 @@ export default function ChatInterface() {
       clearPromptQueue();
       setInlineError(null);
       resetConversationId();
+      activeConversationIdRef.current = null;
+      conversationRestoreVersionRef.current += 1;
       setCurrentConversationId(null);
       setActiveMode(null);
       setFastMode(false);
@@ -2078,7 +2092,7 @@ export default function ChatInterface() {
     window.addEventListener(CHAT_NEW_EVENT, handleNewChat);
     window.addEventListener(CHAT_OPEN_EVENT, handleOpenChat);
     return () => {
-      window.clearTimeout(openFromUrl);
+      if (openFromUrl !== null) window.clearTimeout(openFromUrl);
       window.removeEventListener(CHAT_NEW_EVENT, handleNewChat);
       window.removeEventListener(CHAT_OPEN_EVENT, handleOpenChat);
     };
@@ -2284,6 +2298,10 @@ export default function ChatInterface() {
       return;
     }
 
+    // Any pending restore belongs to the state before this new turn.
+    conversationRestoreVersionRef.current += 1;
+    isRestoringConversationRef.current = false;
+    setLoadingConversationId(null);
     setInlineError(null);
     setRetryRequest(null);
     setTyping(true);
@@ -2415,6 +2433,7 @@ export default function ChatInterface() {
       const activeWorkspace = authUser
         ? { id: loadActiveWorkspaceId(authUser.id), name: activeWorkspaceName }
         : undefined;
+      activeConversationIdRef.current = conversationId;
       setCurrentConversationId(conversationId);
       setConversationId(conversationId);
       if (!linkedConversationId) {
@@ -2441,6 +2460,7 @@ export default function ChatInterface() {
         if (event.type === "request.accepted" && event.conversation_id) {
           const acceptedConversationId = event.conversation_id;
           resolvedConversationId = acceptedConversationId;
+          activeConversationIdRef.current = acceptedConversationId;
           setCurrentConversationId(acceptedConversationId);
           setConversationId(acceptedConversationId);
           const nextUrl = new URL(window.location.href);
@@ -2589,7 +2609,6 @@ export default function ChatInterface() {
       }
 
       const assistantMessage = buildAssistantMessage(trimmed, answer, assistantMessageId);
-      assistantMessage.badge = answerProvider;
       assistantMessage.badge = answerProvider;
       const finalAnswerRoute = answerRoute as QueryRouteDecision | null;
       assistantMessage.serverId = serverMessageId ?? undefined;

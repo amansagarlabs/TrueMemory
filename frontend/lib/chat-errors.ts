@@ -2,6 +2,14 @@ export function isAIConfigurationError(message: string) {
   return /(?:openrouter_api_key|openrouter is not configured|no ai provider is configured)/i.test(message);
 }
 
+export function getHistoryFailureMessage(error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  if (/session expired|unauthenticated/i.test(message)) {
+    return getChatFailureMessage(message, false);
+  }
+  return "Conversation history could not be loaded. Check your connection and try opening the chat again.";
+}
+
 export function getChatFailureMessage(errorMessage: string, isArtifactChat: boolean) {
   const normalized = errorMessage.toLowerCase();
 
