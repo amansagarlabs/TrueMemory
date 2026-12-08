@@ -18,7 +18,7 @@ import { checkBackendHealth } from "@/services/api";
 export function MainWorkspace() {
   const [backendOk, setBackendOk] = useState<boolean | null>(null);
   const [zillizOk, setZillizOk] = useState(false);
-  const [openrouterOk, setOpenrouterOk] = useState(false);
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
   const [document, setDocument] = useState<UploadResponse | null>(() =>
     loadDocument(),
   );
@@ -31,7 +31,7 @@ export function MainWorkspace() {
       .then((data) => {
         setBackendOk(data.status === "ok");
         setZillizOk(data.zilliz_configured);
-        setOpenrouterOk(data.openrouter_configured);
+        setAiConfigured(data.llm_configured ?? null);
       })
       .catch(() => setBackendOk(false));
   }, []);
@@ -83,11 +83,11 @@ export function MainWorkspace() {
                 : "add MILVUS_ADDRESS + MILVUS_TOKEN to my-ai-app/.env"}
             </li>
             <li className="flex items-center gap-2">
-              <StatusDot ok={openrouterOk} />
-              OpenRouter —{" "}
-              {openrouterOk
-                ? "API key configured"
-                : "add OPENROUTER_API_KEY to my-ai-app/.env"}
+              <StatusDot ok={aiConfigured} />
+              AI providers —{" "}
+              {aiConfigured
+                ? "configured"
+                : "not configured"}
             </li>
           </ul>
         </section>
@@ -113,7 +113,6 @@ export function MainWorkspace() {
             pipelineReady={
               completedSteps.has("ready") || completedSteps.has("milvus")
             }
-            openrouterConfigured={openrouterOk}
           />
         ) : (
           <section className="rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">

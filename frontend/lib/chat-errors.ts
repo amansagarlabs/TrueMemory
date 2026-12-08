@@ -1,5 +1,13 @@
+export function isAIConfigurationError(message: string) {
+  return /(?:openrouter_api_key|openrouter is not configured|no ai provider is configured)/i.test(message);
+}
+
 export function getChatFailureMessage(errorMessage: string, isArtifactChat: boolean) {
   const normalized = errorMessage.toLowerCase();
+
+  if (isAIConfigurationError(errorMessage)) {
+    return "No AI provider is configured on the server. Please contact the administrator.";
+  }
 
   if (normalized.includes("session expired") || normalized.includes("unauthenticated")) {
     return "Your TrueMemory session has expired. Sign out and sign in again, then retry your message.";
@@ -8,7 +16,7 @@ export function getChatFailureMessage(errorMessage: string, isArtifactChat: bool
     normalized.includes("no endpoints available matching your guardrail") ||
     normalized.includes("data policy")
   ) {
-    return "OpenRouter blocked this request because your privacy or guardrail settings allow no eligible providers. Open OpenRouter Settings > Privacy and allow a compatible provider or disable the restrictive data-policy/ZDR rule, then retry.";
+    return "This request could not use an approved AI provider. Please contact the administrator.";
   }
   if (
     normalized.includes("provider returned error") ||
@@ -19,7 +27,7 @@ export function getChatFailureMessage(errorMessage: string, isArtifactChat: bool
     normalized.includes("quota") ||
     normalized.includes("credit")
   ) {
-    return "The provider returned an error while generating the answer. Try again, switch models, or check provider credits.";
+    return "The AI provider is temporarily unavailable. Please try again shortly.";
   }
   if (
     normalized.includes("stream ended") ||

@@ -22,6 +22,7 @@ import {
 import { loadActiveWorkspaceId } from "@/lib/workspaces";
 import { loadActiveProjectId } from "@/lib/active-project";
 import { prepareQueryInput } from "@/lib/query-input";
+import { getChatFailureMessage, isAIConfigurationError } from "@/lib/chat-errors";
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL ?? "https://truememory.onrender.com";
@@ -113,7 +114,7 @@ function emitLocalRuntimeAnswer(
 export async function checkBackendHealth(): Promise<{
   status: string;
   zilliz_configured: boolean;
-  openrouter_configured: boolean;
+  llm_configured?: boolean;
   postgres_connected: boolean;
   postgres_mode: string;
   postgres_database: string;
@@ -465,14 +466,9 @@ export async function streamChat(
     if (res.status === 403) {
       throw new Error("Your workspace plan does not allow this chat operation.");
     }
-    if (
-      res.status === 400 &&
-      typeof data.detail === "string" &&
-      data.detail.includes("OPENROUTER_API_KEY missing")
-    ) {
-      throw new Error(
-        "TrueMemory query is missing OPENROUTER_API_KEY on the backend. Add it to the server environment, then retry.",
-      );
+    const serverMessage = typeof data.detail === "string" ? data.detail : typeof data.message === "string" ? data.message : "";
+    if (isAIConfigurationError(serverMessage)) {
+      throw new Error(getChatFailureMessage(serverMessage, false));
     }
     const validationMessage =
       Array.isArray(data.detail) &&
@@ -488,7 +484,7 @@ export async function streamChat(
     throw new Error(
       typeof data.detail === "string"
         ? data.detail
-        : validationMessage || `Chat failed (${res.status})`,
+        : serverMessage || validationMessage || `Chat failed (${res.status})`,
     );
   }
 

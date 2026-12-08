@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Request
 from app.config import get_settings
 from services.memory_ingestion import ingestion_worker_is_healthy
 from services.postgres_store import check_postgres_connection
+from services import llm_router
 
 router = APIRouter()
 
@@ -35,10 +36,12 @@ async def health_check(request: Request):
     confirm that the process is alive even while Supabase is reconnecting.
     Dependency checks remain available through /readiness and /api/status.
     """
+    targets = llm_router.status()  # In-memory configuration only; no provider calls.
     return {
         "status": "ok",
         "service": "TrueMemory",
         "message": "Backend process is running.",
+        "llm_configured": bool(targets),
     }
 
 
@@ -90,13 +93,15 @@ async def system_status():
         "description": "Web intelligence (scrape, crawl, search, map)",
     })
 
-    # 4. AI / OpenRouter
-    openrouter = bool(settings.openrouter_api_key)
+    # 4. AI generation uses configured router targets, including Groq-only setups.
+    targets = llm_router.status()
+    labels = {"groq": "Groq", "cerebras": "Cerebras", "openrouter": "OpenRouter"}
+    providers = list(dict.fromkeys(labels.get(target["provider"], target["provider"]) for target in targets))
     services.append({
         "name": "AI Integration",
-        "status": "operational" if openrouter else "degraded",
+        "status": "operational" if any(target["available"] for target in targets) else "degraded",
         "latency_ms": 0,
-        "description": "OpenRouter (GPT-4o-mini)" if openrouter else "OpenRouter API key not configured",
+        "description": "Configured providers: " + ", ".join(providers) if providers else "No AI provider configured",
     })
 
     # Overall status

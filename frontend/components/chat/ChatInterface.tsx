@@ -92,7 +92,6 @@ import {
   checkBackendHealth,
   fetchContextPreview,
   fetchConversationMessages,
-  isRuntimeQuestion,
   streamChat,
   submitMessageFeedback,
   uploadPdf,
@@ -109,7 +108,7 @@ import {
 } from "@/services/agent-skills";
 import { toast } from "sonner";
 import { loadAuthUser } from "@/lib/auth";
-import { getChatFailureMessage } from "@/lib/chat-errors";
+import { getChatFailureMessage, isAIConfigurationError } from "@/lib/chat-errors";
 import { loadActiveWorkspaceId, saveActiveWorkspaceId } from "@/lib/workspaces";
 import {
   ACTIVE_PROJECT_CHANGED_EVENT,
@@ -338,7 +337,7 @@ const LONG_PASTE_LINE_THRESHOLD = 12;
 type BackendState = {
   backendOk: boolean | null;
   zillizOk: boolean | null;
-  openrouterOk: boolean | null;
+  aiOk: boolean | null;
   postgresOk: boolean | null;
   postgresMode: string;
   postgresDatabase: string;
@@ -865,7 +864,7 @@ export default function ChatInterface() {
   const [backendState, setBackendState] = useState<BackendState>({
     backendOk: null,
     zillizOk: null,
-    openrouterOk: null,
+    aiOk: null,
     postgresOk: null,
     postgresMode: "local",
     postgresDatabase: "",
@@ -1134,17 +1133,17 @@ export default function ChatInterface() {
             : "warning",
     },
     {
-      label: "OpenRouter",
+      label: "AI providers",
       value:
-        backendState.openrouterOk === null
+        backendState.aiOk === null
           ? "Checking"
-          : backendState.openrouterOk
+          : backendState.aiOk
             ? "Configured"
             : "Missing",
       tone:
-        backendState.openrouterOk === null
+        backendState.aiOk === null
           ? "neutral"
-          : backendState.openrouterOk
+          : backendState.aiOk
             ? "success"
             : "warning",
     },
@@ -1382,7 +1381,7 @@ export default function ChatInterface() {
         setBackendState({
           backendOk: data.status === "ok",
           zillizOk: data.zilliz_configured,
-          openrouterOk: data.openrouter_configured,
+          aiOk: data.llm_configured ?? null,
           postgresOk: data.postgres_connected,
           postgresMode: data.postgres_mode,
           postgresDatabase: data.postgres_database,
@@ -1393,7 +1392,7 @@ export default function ChatInterface() {
         setBackendState({
           backendOk: false,
           zillizOk: false,
-          openrouterOk: false,
+          aiOk: false,
           postgresOk: false,
           postgresMode: "unknown",
           postgresDatabase: "",
@@ -2284,10 +2283,6 @@ export default function ChatInterface() {
       setInlineError("Please wait until your artifact is ready.");
       return;
     }
-    if (backendState.openrouterOk === false && !isRuntimeQuestion(trimmed)) {
-      setInlineError("OpenRouter is not configured on the backend. Check /status and add OPENROUTER_API_KEY to backend/.env or the project .env, then retry.");
-      return;
-    }
 
     setInlineError(null);
     setRetryRequest(null);
@@ -2710,19 +2705,17 @@ export default function ChatInterface() {
         ? "I couldn't analyze this image because the vision provider rejected the request. Check the provider credits or vision model, then retry."
         : buildFallbackAssistantMessage(message, Boolean(uploadedDocument));
       const shouldShowInlineBanner = !isProviderFailure(message) && !hasImageRequest;
-      const shouldShowOpenRouterConfigBanner =
-        message.includes("OPENROUTER_API_KEY missing") ||
-        message.includes("TrueMemory query is missing OPENROUTER_API_KEY");
+      const shouldShowConfigurationBanner = isAIConfigurationError(message);
       setInlineError(
-        shouldShowOpenRouterConfigBanner
-          ? message
+        shouldShowConfigurationBanner
+          ? fallbackMessage
           : shouldShowInlineBanner
             ? fallbackMessage
             : null,
       );
       if (!hasImageRequest) {
         toast.error(
-          shouldShowOpenRouterConfigBanner ? message : fallbackMessage,
+          fallbackMessage,
           {
           id: "TrueMemory-chat-error",
           duration: 9000,
@@ -4526,24 +4519,22 @@ function ChatStatus({
   onRetry?: () => void;
 }) {
   if (!error) return null;
-  const isOpenRouterConfigError =
-    error.includes("OPENROUTER_API_KEY") ||
-    error.includes("OpenRouter is not configured on the backend");
+  const isConfigurationError = isAIConfigurationError(error);
 
   return (
     <div
       role="alert"
       className={`mb-5 flex w-full max-w-xl items-start gap-3 rounded-2xl border px-4 py-3 text-sm ${
-        isOpenRouterConfigError
+        isConfigurationError
           ? "border-amber-500/30 bg-amber-500/[0.08] text-amber-900 dark:text-amber-100"
           : "border-red-500/25 bg-red-500/[0.06] text-red-700"
       }`}
     >
       <div className="min-w-0 flex-1 space-y-1.5 leading-6">
-        <p>{error}</p>
-        {isOpenRouterConfigError ? (
+        <p>{isConfigurationError ? getChatFailureMessage(error, false) : error}</p>
+        {isConfigurationError ? (
           <p className="text-xs leading-5 text-amber-900/75 dark:text-amber-100/75">
-            Check <Link href="/status" className="underline underline-offset-2">/status</Link> and add the key to the backend `.env`, then restart the server.
+            View <Link href="/status" className="underline underline-offset-2">service status</Link> or try again later.
           </p>
         ) : null}
       </div>
@@ -4552,7 +4543,7 @@ function ChatStatus({
           type="button"
           onClick={onRetry}
           className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 ${
-            isOpenRouterConfigError
+            isConfigurationError
               ? "border-amber-500/25 text-amber-950 hover:bg-amber-500/10 focus-visible:ring-amber-500/40 dark:text-amber-50"
               : "border-red-500/25 text-red-800 hover:bg-red-500/10 focus-visible:ring-red-500/40"
           }`}

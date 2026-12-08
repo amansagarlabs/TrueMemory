@@ -9,19 +9,18 @@ import {
   type ChatViewMode,
 } from "@/lib/storage";
 import { streamChat } from "@/services/api";
+import { getChatFailureMessage } from "@/lib/chat-errors";
 import CompactChatInterface from "./chat/CompactChatInterface";
 import { Message as ChatMessageUI } from "./chat/types";
 
 type Props = {
   document: UploadResponse;
   pipelineReady: boolean;
-  openrouterConfigured?: boolean;
 };
 
 export function ChatPanel({
   document,
   pipelineReady,
-  openrouterConfigured = true,
 }: Props) {
   const [viewMode, setViewMode] = useState<ChatViewMode>(() =>
     loadChatViewMode(),
@@ -51,11 +50,6 @@ export function ChatPanel({
         );
         return;
       }
-      if (!openrouterConfigured) {
-        setError("Add OPENROUTER_API_KEY to my-ai-app/.env");
-        return;
-      }
-
       setError(null);
       setLoading(true);
       setLiveRetrieval(null);
@@ -91,18 +85,18 @@ export function ChatPanel({
         const aiMsg: ChatMessageUI = {
           id: Date.now() + 1,
           role: "assistant",
-          content: answer || "(No answer text returned - check OpenRouter key/model.)",
+          content: answer || "No answer text returned. Please retry.",
         };
         setChatMessages((messages) => [...messages, aiMsg]);
         setLiveRetrieval(null);
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Chat failed");
+        setError(getChatFailureMessage(e instanceof Error ? e.message : "Chat failed", true));
         setLiveRetrieval(null);
       } finally {
         setLoading(false);
       }
     },
-    [document.doc_id, isLearning, loading, openrouterConfigured, pipelineReady],
+    [document.doc_id, isLearning, loading, pipelineReady],
   );
 
   return (

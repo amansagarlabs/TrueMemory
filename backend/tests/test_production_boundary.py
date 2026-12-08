@@ -149,3 +149,28 @@ def test_json_log_redacts_exception_credentials_and_keeps_origin(monkeypatch):
     assert "postgresql://" not in output
     assert "eyJabc.def.ghi" not in output
     assert json.loads(output)["origin"] == ORIGIN
+
+
+def test_groq_only_status_does_not_require_openrouter(monkeypatch):
+    monkeypatch.setattr(health, "get_settings", lambda: object())
+    monkeypatch.setattr(health, "check_postgres_connection", lambda _: {"connected": True, "mode": "postgres"})
+    monkeypatch.setattr(llm_router, "status", lambda: [{"provider": "groq", "available": True}])
+    _, client = client_for(health.router)
+    assert client.get("/health").json()["llm_configured"] is True
+    response = client.get("/api/status")
+    assert response.status_code == 200
+    ai = next(service for service in response.json()["services"] if service["name"] == "AI Integration")
+    assert ai["status"] == "operational"
+    assert ai["description"] == "Configured providers: Groq"
+    assert "OpenRouter" not in response.text
+
+
+def test_ai_status_reports_missing_router_configuration(monkeypatch):
+    monkeypatch.setattr(health, "get_settings", lambda: object())
+    monkeypatch.setattr(health, "check_postgres_connection", lambda _: {"connected": True, "mode": "postgres"})
+    monkeypatch.setattr(llm_router, "status", lambda: [])
+    _, client = client_for(health.router)
+    assert client.get("/health").json()["llm_configured"] is False
+    ai = next(service for service in client.get("/api/status").json()["services"] if service["name"] == "AI Integration")
+    assert ai["status"] == "degraded"
+    assert ai["description"] == "No AI provider configured"
