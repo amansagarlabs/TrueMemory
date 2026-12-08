@@ -87,6 +87,7 @@ import type {
   AuthWorkspace,
   RecentConversation,
 } from "@/lib/types";
+import { chatHref } from "@/lib/chat-navigation";
 import { fetchRecentConversations, updateConversation, type ConversationAction } from "@/services/api";
 
 export const CHAT_NEW_EVENT = "TrueMemory-chat-new";
@@ -249,7 +250,8 @@ export function ChatAppSidebar({
     }
 
     function handleNewChat() {
-      startNewChat();
+      setActiveConversationId(null);
+      router.replace(chatHref(activeWorkspaceId));
     }
 
     window.addEventListener(CHAT_RECENTS_CHANGED_EVENT, handleRecentsChanged);
@@ -259,17 +261,17 @@ export function ChatAppSidebar({
       window.removeEventListener(CHAT_RECENTS_CHANGED_EVENT, handleRecentsChanged);
       window.removeEventListener(CHAT_NEW_EVENT, handleNewChat);
     };
-  }, [loadRecents]);
+  }, [loadRecents, activeWorkspaceId, router]);
 
   function startNewChat() {
     setActiveConversationId(null);
-    router.replace("/chat");
+    router.replace(chatHref(activeWorkspaceId));
     window.dispatchEvent(new Event(CHAT_NEW_EVENT));
   }
 
   function openConversation(conversationId: string) {
     setActiveConversationId(conversationId);
-    router.replace(`/chat?id=${encodeURIComponent(conversationId)}`);
+    router.replace(chatHref(activeWorkspaceId, conversationId));
     window.dispatchEvent(
       new CustomEvent<string>(CHAT_OPEN_EVENT, { detail: conversationId }),
     );
@@ -474,7 +476,7 @@ export function ChatAppSidebar({
             <LineNav
               activeHref={
                 activeConversationId
-                  ? `/chat?id=${encodeURIComponent(activeConversationId)}`
+                  ? chatHref(activeWorkspaceId, activeConversationId)
                   : undefined
               }
               className="pointer-events-auto w-8 overflow-visible"
@@ -483,7 +485,7 @@ export function ChatAppSidebar({
               items={recentChats.map((chat) => ({
                 title: chat.title || "Untitled conversation",
                 description: chat.last_message || `${chat.message_count} messages`,
-                href: `/chat?id=${encodeURIComponent(chat.id)}`,
+                href: chatHref(chat.workspace_id || undefined, chat.id),
               }))}
               lineWidths={{ normal: 8, active: 24, hover: 24 }}
               markerPosition="left"
@@ -1106,7 +1108,7 @@ function ConversationRow({
       }`}
     >
       <Link
-        href={`/chat?id=${encodeURIComponent(chat.id)}`}
+        href={chatHref(chat.workspace_id || undefined, chat.id)}
         onClick={onOpen}
         className={`block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring ${
           compact ? "px-2.5 py-1.5 pr-14" : "px-2.5 py-2 pr-16"

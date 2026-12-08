@@ -2431,7 +2431,7 @@ export default function ChatInterface() {
     try {
       const authUser = loadAuthUser();
       const activeWorkspace = authUser
-        ? { id: loadActiveWorkspaceId(authUser.id), name: activeWorkspaceName }
+        ? { id: loadActiveWorkspaceId(authUser.id) || activeWorkspaceId, name: activeWorkspaceName }
         : undefined;
       activeConversationIdRef.current = conversationId;
       setCurrentConversationId(conversationId);

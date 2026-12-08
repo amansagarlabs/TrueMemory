@@ -273,7 +273,7 @@ export function AuthenticatedAppShell({
     if (workspace) void persistWorkspace(workspace).catch(() => undefined);
     window.dispatchEvent(new Event("TrueMemory-chat-recents-changed"));
     if (pathname === "/chat") {
-      router.replace("/chat");
+      router.replace(`/chat?workspace=${encodeURIComponent(workspaceId)}`);
       window.dispatchEvent(new Event("TrueMemory-chat-new"));
     }
   }

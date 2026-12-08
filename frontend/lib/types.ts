@@ -298,6 +298,7 @@ export type ChatStreamEvent = {
 };
 
 export type RecentConversation = {
+  workspace_id?: string | null;
   id: string;
   title: string;
   updated_at: string;
