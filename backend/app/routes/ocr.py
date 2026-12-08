@@ -106,7 +106,7 @@ async def ocr_image(
     log_operation(
         auth,
         "image_ocr",
-        extra={"provider": result.provider, "filename": file.filename},
+        extra={"provider": result.provider, "upload_filename": file.filename},
     )
     payload = asdict(result)
     payload.update({
