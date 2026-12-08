@@ -35,11 +35,6 @@ from rag.hybrid_retriever import HybridKnowledgeRetriever
 from services.ag_ui_events import sse
 from services.memory_core import MemoryClient
 from services.memory_store import get_local_artifact
-from services.openrouter import (
-    complete_chat_completion,
-    stream_chat_completion,
-    stream_ollama_completion,
-)
 from services.followups import generate_answer_followups
 from services.answer_cleanup import link_bare_source_urls, sanitize_assistant_answer
 from services.agent_guardrails import (
@@ -52,12 +47,6 @@ from services.agent_guardrails import (
 )
 from services.agent_skills import apply_skills_to_messages, select_skills
 from services.image_inputs import ImageInputError, attach_image_content, load_user_image_content
-from services.model_registry import (
-    OPENROUTER_MODEL_ALIASES,
-    is_local_model,
-    resolve_local_model,
-    resolve_openrouter_model,
-)
 from services.postgres_store import (
     ensure_conversation,
     get_artifact_for_user,
@@ -105,7 +94,9 @@ from services.tool_calling_loop import (
 from services.memory_tool_registry import get_memory_tool_definitions
 from services.llm_provider import LLMProvider, Message, ToolDefinition
 from services.token_usage import record_chat_usage
-from services.providers import create_openrouter_provider, create_openai_provider
+from services.providers.router_provider import RouterProvider
+from services import llm_router
+from services.llm_router import AllProvidersFailed
 from services.model_catalog import get_model_catalog
 from services.context_retrieval import (
     CallableContextProvider,
@@ -206,34 +197,9 @@ def _is_credit_error(error: BaseException) -> bool:
 logger = logging.getLogger(__name__)
 
 
-def _selected_provider_model(
-    selected_model: str | None,
-    settings,
-    *,
-    has_images: bool = False,
-) -> tuple[str, str]:
-    """Decode the frontend's provider:model request without trusting URLs."""
-    raw = str(selected_model or "").strip()
-    if "::" in raw:
-        provider, model_id = raw.split("::", 1)
-        provider = provider.casefold()
-        if provider in {"openai", "openrouter", "ollama", "local"} and model_id:
-            if provider == "openrouter":
-                return provider, resolve_openrouter_model(
-                    model_id,
-                    has_images=has_images,
-                    default_model=getattr(settings, "openrouter_model", "openrouter/free"),
-                    vision_model=getattr(settings, "openrouter_vision_model", "openrouter/free"),
-                )
-            return provider, model_id
-    if is_local_model(raw) and getattr(settings, "local_model_enabled", False):
-        return "ollama", resolve_local_model(raw, settings.ollama_model)
-    return "openrouter", resolve_openrouter_model(
-        raw,
-        has_images=has_images,
-        default_model=getattr(settings, "openrouter_model", "openrouter/free"),
-        vision_model=getattr(settings, "openrouter_vision_model", "openrouter/free"),
-    )
+def _selected_provider_model(selected_model, settings, *, has_images=False):
+    """Legacy selections are accepted for compatibility; configuration owns routing."""
+    return "auto", "auto"
 
 
 def _normalized_conversation_id(conversation_id: str, user_id: str) -> str:
@@ -614,14 +580,14 @@ async def recent_conversations(
 ):
     settings = get_settings()
     if not postgres_enabled(settings):
-        raise HTTPException(status_code=503, detail="Conversation storage is unavailable.")
+        raise HTTPException(status_code=503, detail="Conversation storage is unavailable.", headers={"Retry-After": "5"})
 
     try:
         resolved_user_id = resolve_user_id(settings, str(auth.user_id))
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Conversation storage is unavailable.") from exc
+        raise HTTPException(status_code=503, detail="Conversation storage is unavailable.", headers={"Retry-After": "5"}) from exc
     if not resolved_user_id:
-        raise HTTPException(status_code=503, detail="Conversation storage is unavailable.")
+        raise HTTPException(status_code=503, detail="Conversation storage is unavailable.", headers={"Retry-After": "5"})
 
     items = list_recent_conversations(
         settings,
@@ -740,20 +706,20 @@ async def conversation_messages(
 ):
     settings = get_settings()
     if not postgres_enabled(settings):
-        raise HTTPException(status_code=503, detail="Conversation storage is unavailable.")
+        raise HTTPException(status_code=503, detail="Conversation storage is unavailable.", headers={"Retry-After": "5"})
 
     try:
         resolved_user_id = resolve_user_id(settings, str(auth.user_id))
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Conversation storage is unavailable.") from exc
+        raise HTTPException(status_code=503, detail="Conversation storage is unavailable.", headers={"Retry-After": "5"}) from exc
     if not resolved_user_id:
-        raise HTTPException(status_code=503, detail="Conversation storage is unavailable.")
+        raise HTTPException(status_code=503, detail="Conversation storage is unavailable.", headers={"Retry-After": "5"})
 
     resolved_conversation_id = _normalized_conversation_id(conversation_id, resolved_user_id)
     try:
         items = load_conversation_messages(settings, resolved_user_id, resolved_conversation_id)
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Conversation storage is unavailable.") from exc
+        raise HTTPException(status_code=503, detail="Conversation storage is unavailable.", headers={"Retry-After": "5"}) from exc
     return {"items": items}
 
 
@@ -781,7 +747,7 @@ async def conversation_update(
             title=body.title,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail="Invalid conversation update.") from exc
 
     if item is None:
         raise HTTPException(status_code=404, detail="Conversation was not found.")
@@ -825,12 +791,8 @@ async def message_feedback(message_id: str, body: MessageFeedbackRequest, auth: 
 @router.post("/stream")
 async def chat_stream(body: ChatRequest, auth: AuthContext = Depends(require_auth)):
     settings = get_settings()
-
-    if not settings.openrouter_api_key:
-        raise HTTPException(
-            status_code=400,
-            detail="OPENROUTER_API_KEY missing in .env — add your key from openrouter.ai",
-        )
+    if not llm_router.status():
+        raise HTTPException(status_code=503, detail="No AI provider is configured. Please contact support.", headers={"Retry-After": "30"})
 
     stream = _chat_event_stream(
         doc_id=body.doc_id.strip() if body.doc_id else None,
@@ -874,8 +836,14 @@ async def chat_stream(body: ChatRequest, auth: AuthContext = Depends(require_aut
                 },
             )
         async with lock:
-            async for event in stream:
-                yield event
+            try:
+                async for event in stream:
+                    yield event
+            except AllProvidersFailed as exc:
+                yield sse("error", {"message": exc.public_message, "retryable": True})
+            except Exception:
+                logger.exception("Chat stream failed")
+                yield sse("error", {"message": "The answer stream failed. Please retry.", "retryable": True})
 
     return StreamingResponse(
         queued_stream(),
@@ -1142,7 +1110,7 @@ async def _chat_event_stream(
                 user_id=user_id,
             )
         except ImageInputError as exc:
-            yield sse("error", {"message": str(exc)})
+            yield sse("error", {"message": "The request could not be processed. Please retry.", "retryable": True})
             return
 
     requested_provider, requested_model_id = _selected_provider_model(
@@ -1151,14 +1119,6 @@ async def _chat_event_stream(
         has_images=bool(image_attachments),
     )
     response_model = requested_model_id
-    # Ollama is a developer-only provider unless explicitly provisioned as a
-    # separate production service. Render's web service must use OpenRouter;
-    # otherwise a stale UI selection can hang until the instance is restarted.
-    requested_local_model = requested_provider in {"ollama", "local"} and bool(
-        getattr(settings, "local_model_enabled", False)
-    )
-    local_model = requested_model_id if requested_provider == "ollama" else resolve_local_model(selected_model, settings.ollama_model)
-
     yield sse(
         "status",
         {"message": "Checking current conversation...", "stage": "memory"},
@@ -1441,10 +1401,11 @@ async def _chat_event_stream(
         try:
             retrieval = retrieve_chunks(settings, doc_id=doc_id, question=question)
         except ValueError as exc:
-            yield sse("error", {"message": str(exc)})
+            yield sse("error", {"message": "The request could not be processed. Please retry.", "retryable": True})
             return
         except Exception as exc:
-            yield sse("error", {"message": f"Retrieval failed: {exc}"})
+            logger.exception("Document retrieval failed")
+            yield sse("error", {"message": "Document retrieval is temporarily unavailable. Please retry.", "retryable": True})
             return
 
         yield sse(
@@ -2030,11 +1991,10 @@ async def _chat_event_stream(
             scope_to_supplied_context=file_scoped_request,
         )
     messages = apply_skills_to_messages(messages, active_skills)
-    text_fallback_messages = messages
     try:
         messages = attach_image_content(messages, image_content)
     except ImageInputError as exc:
-        yield sse("error", {"message": str(exc)})
+        yield sse("error", {"message": "The request could not be processed. Please retry.", "retryable": True})
         return
     llm_start = time.perf_counter()
     stream_guard = StreamingOutputGuard()
@@ -2055,17 +2015,6 @@ async def _chat_event_stream(
         web_sources = [source for source in web_sources if source.get("url") in cited_urls]
         knowledge_sources = []
     validate_fresh_answer = bool(decision.live_data_kind or decision.needs_fresh_data)
-
-    provider_configured = (
-        (requested_provider == "openai" and bool(settings.openai_api_key))
-        or (requested_provider == "openrouter" and bool(settings.openrouter_api_key))
-        or requested_local_model
-    )
-    if not provider_configured and not (
-        verified_market_answer or verified_profile_answer
-    ):
-        yield sse("error", {"message": "The answer model is not configured."})
-        return
 
     answer_step_id = tool_step_id if decision.mode in {QueryMode.DIRECT, QueryMode.MEMORY} else "answer"
     yield sse("step.started", {"step_id": answer_step_id, "message": "Composing the answer..."})
@@ -2154,222 +2103,96 @@ async def _chat_event_stream(
             full_answer.append(safe_answer)
             yield sse("token", {"content": safe_answer})
         else:
-            try:
-                # Native memory tool calling loop
-                # Build memory context for tool executor
-                memory_context = MemoryContext(
-                    user_id=user_id,
-                    workspace_id=workspace_id,
-                    project_id=project_id,
-                    conversation_id=conversation_id,
-                )
+            # Native memory tool calling loop
+            # Build memory context for tool executor
+            memory_context = MemoryContext(
+                user_id=user_id,
+                workspace_id=workspace_id,
+                project_id=project_id,
+                conversation_id=conversation_id,
+            )
 
-                # Get proactive memory context from application-level orchestration
-                proactive_memory_context = None
-                if profile_memories:
-                    proactive_parts = []
-                    for item in profile_memories:
-                        key = item.get("key", "")
-                        content = item.get("content", "")
-                        if key and content:
-                            proactive_parts.append(f"{key}: {content}")
-                    if proactive_parts:
-                        proactive_memory_context = "\n".join(proactive_parts)
+            # Get proactive memory context from application-level orchestration
+            proactive_memory_context = None
+            if profile_memories:
+                proactive_parts = []
+                for item in profile_memories:
+                    key = item.get("key", "")
+                    content = item.get("content", "")
+                    if key and content:
+                        proactive_parts.append(f"{key}: {content}")
+                if proactive_parts:
+                    proactive_memory_context = "\n".join(proactive_parts)
 
-                # Prepare messages with memory tool system prompt
-                tool_messages = build_tool_calling_messages(
-                    base_messages=[Message(role=m["role"], content=m.get("content")) for m in messages],
-                    proactive_context=proactive_memory_context,
-                )
+            # Prepare messages with memory tool system prompt
+            tool_messages = build_tool_calling_messages(
+                base_messages=[Message(role=m["role"], content=m.get("content")) for m in messages],
+                proactive_context=proactive_memory_context,
+            )
 
-                # Create provider (provider-independent interface)
-                if requested_local_model:
-                    # For local models, create Ollama provider or use simple streaming
-                    # For now, use simple streaming without tools
-                    stream = stream_ollama_completion(
-                        base_url=settings.ollama_base_url,
-                        model=local_model,
-                        messages=messages,
-                        max_tokens=settings.openrouter_max_tokens,
-                    )
-                    async for token in stream:
-                        safe_token = stream_guard.push(token)
-                        full_answer.append(safe_token)
-                        if safe_token and not validate_fresh_answer:
-                            yield sse("token", {"content": safe_token})
-                        if streaming_message_id and len(full_answer) % 12 == 0:
-                            try:
-                                update_streaming_message(
-                                    settings,
-                                    message_id=streaming_message_id,
-                                    user_id=resolved_user_id,
-                                    content="".join(full_answer),
-                                )
-                            except Exception:
-                                streaming_message_id = None
-                    safe_token = stream_guard.finish()
-                    if safe_token:
-                        full_answer.append(safe_token)
-                        if not validate_fresh_answer:
-                            yield sse("token", {"content": safe_token})
-                    tool_loop_result = ToolCallLoopResult(
-                        content="".join(full_answer),
-                        tool_calls_executed=0,
-                        attribution_events=[],
-                        total_tool_ms=0.0,
-                        tool_calls_made=[],
-                    )
-                else:
-                    # Create provider using provider interface
-                    # OpenRouter is one implementation; swap provider here for other LLMs
-                    if requested_provider == "openai":
-                        if not settings.openai_api_key:
-                            raise RuntimeError("OpenAI is not configured on the backend.")
-                        provider = create_openai_provider(
-                            api_key=settings.openai_api_key,
-                            model=response_model,
-                            base_url=settings.openai_base_url,
-                        )
-                    else:
-                        provider = create_openrouter_provider(
-                            api_key=settings.openrouter_api_key,
-                            model=response_model,
-                        )
-
-                    # Run the tool calling loop with provider interface
-                    tool_loop_result = None
-                    async for event in run_tool_calling_loop(
-                        provider=provider,
-                        model=response_model,
-                        messages=tool_messages,
-                        context=memory_context,
-                        tools=get_memory_tool_definitions_as_tool_defs(),
-                        max_tool_rounds=5,
-                        max_tokens=settings.openrouter_max_tokens,
-                        run_id=conversation_id,
-                        settings=settings,
-                    ):
-                        if isinstance(event, str):
-                            # Text token
-                            safe_token = stream_guard.push(event)
-                            full_answer.append(safe_token)
-                            if safe_token and not validate_fresh_answer:
-                                yield sse("token", {"content": safe_token})
-                            if streaming_message_id and len(full_answer) % 12 == 0:
-                                try:
-                                    update_streaming_message(
-                                        settings,
-                                        message_id=streaming_message_id,
-                                        user_id=resolved_user_id,
-                                        content="".join(full_answer),
-                                    )
-                                except Exception:
-                                    streaming_message_id = None
-                        elif isinstance(event, dict):
-                            if "tool_started" in event:
-                                yield sse("memory.tool.started", {
-                                    "tool_name": event["tool_started"],
-                                    "tool_call_id": event.get("tool_call_id"),
-                                    "arguments": event.get("arguments", {}),
-                                })
-                            elif "tool_completed" in event:
-                                yield sse("memory.tool.completed", {
-                                    "tool_name": event["tool_completed"],
-                                    "tool_call_id": event.get("tool_call_id"),
-                                    "success": event.get("success", False),
-                                    "execution_time_ms": event.get("execution_time_ms", 0),
-                                })
-                            elif "decision_event" in event:
-                                yield sse("memory.decision", event["decision_event"])
-                            elif "action_event" in event:
-                                yield sse("memory.action", event["action_event"])
-                            elif "influence_event" in event:
-                                yield sse("memory.influence", event["influence_event"])
-                    safe_token = stream_guard.finish()
-                    if safe_token:
-                        full_answer.append(safe_token)
-                        if not validate_fresh_answer:
-                            yield sse("token", {"content": safe_token})
-            except Exception as vision_error:
-                # Never try the developer-local Ollama fallback in a hosted
-                # production web service. A stale model selection or legacy
-                # environment variable must not send Render to
-                # host.docker.internal, where no Ollama daemon exists.
-                production_environment = str(getattr(settings, "environment", "")).lower() in {
-                    "production",
-                    "prod",
-                }
-                if (
-                    not requested_local_model
-                    and settings.ollama_fallback_enabled
-                    and not production_environment
-                    and not image_content
-                ):
-                    logger.warning("OpenRouter failed; falling back to Ollama", exc_info=True)
-                    yield sse(
-                        "status",
-                        {
-                            "message": "OpenRouter is unavailable. Trying local Ollama...",
-                            "stage": "answer",
-                        },
-                    )
-                    async for token in stream_ollama_completion(
-                        base_url=settings.ollama_base_url,
-                        model=settings.ollama_model,
-                        messages=messages,
-                        max_tokens=settings.openrouter_max_tokens,
-                    ):
-                        safe_token = stream_guard.push(token)
-                        full_answer.append(safe_token)
-                        if safe_token and not validate_fresh_answer:
-                            yield sse("token", {"content": safe_token})
-                    safe_token = stream_guard.finish()
-                    if safe_token:
-                        full_answer.append(safe_token)
-                        if not validate_fresh_answer:
-                            yield sse("token", {"content": safe_token})
-                elif not image_content or full_answer or not _is_credit_error(vision_error):
-                    raise
-
-                # A vision model may require paid credits even when the text
-                # model is available. OCR is already attached to the prompt,
-                # so keep the request useful instead of turning it into a
-                # generic backend failure.
-                logger.warning(
-                    "Vision model rejected image request; falling back to OCR text",
-                    extra={
-                        "model": response_model,
-                        "fallback_model": OPENROUTER_MODEL_ALIASES.get(
-                            (selected_model or "").strip().lower(),
-                            settings.openrouter_model,
-                        ),
-                    },
-                )
-                yield sse(
-                    "status",
-                    {
-                        "message": "Vision credits are unavailable. Answering from extracted image text.",
+            provider = RouterProvider()
+            # Run the tool calling loop with provider interface
+            tool_loop_result = None
+            async for event in run_tool_calling_loop(
+                provider=provider,
+                model=response_model,
+                messages=tool_messages,
+                context=memory_context,
+                tools=get_memory_tool_definitions_as_tool_defs(),
+                max_tool_rounds=5,
+                max_tokens=settings.openrouter_max_tokens,
+                run_id=conversation_id,
+                settings=settings,
+            ):
+                while provider.metadata:
+                    meta = provider.metadata.pop(0)
+                    requested_provider = meta["provider"]
+                    response_model = meta["model"]
+                    yield sse("status", {
+                        **meta, "message": f"Answering with {requested_provider.title()}...",
                         "stage": "answer",
-                    },
-                )
-                async for token in stream_chat_completion(
-                    api_key=settings.openrouter_api_key,
-                    model=OPENROUTER_MODEL_ALIASES.get(
-                        (selected_model or "").strip().lower(),
-                        settings.openrouter_model,
-                    ),
-                    messages=text_fallback_messages,
-                    max_tokens=settings.openrouter_max_tokens,
-                ):
-                    safe_token = stream_guard.push(token)
+                    })
+                if isinstance(event, str):
+                    # Text token
+                    safe_token = stream_guard.push(event)
                     full_answer.append(safe_token)
                     if safe_token and not validate_fresh_answer:
                         yield sse("token", {"content": safe_token})
-                safe_token = stream_guard.finish()
-                if safe_token:
-                    full_answer.append(safe_token)
-                    if not validate_fresh_answer:
-                        yield sse("token", {"content": safe_token})
+                    if streaming_message_id and len(full_answer) % 12 == 0:
+                        try:
+                            update_streaming_message(
+                                settings,
+                                message_id=streaming_message_id,
+                                user_id=resolved_user_id,
+                                content="".join(full_answer),
+                            )
+                        except Exception:
+                            streaming_message_id = None
+                elif isinstance(event, dict):
+                    if "tool_started" in event:
+                        yield sse("memory.tool.started", {
+                            "tool_name": event["tool_started"],
+                            "tool_call_id": event.get("tool_call_id"),
+                            "arguments": event.get("arguments", {}),
+                        })
+                    elif "tool_completed" in event:
+                        yield sse("memory.tool.completed", {
+                            "tool_name": event["tool_completed"],
+                            "tool_call_id": event.get("tool_call_id"),
+                            "success": event.get("success", False),
+                            "execution_time_ms": event.get("execution_time_ms", 0),
+                        })
+                    elif "decision_event" in event:
+                        yield sse("memory.decision", event["decision_event"])
+                    elif "action_event" in event:
+                        yield sse("memory.action", event["action_event"])
+                    elif "influence_event" in event:
+                        yield sse("memory.influence", event["influence_event"])
+            safe_token = stream_guard.finish()
+            if safe_token:
+                full_answer.append(safe_token)
+                if not validate_fresh_answer:
+                    yield sse("token", {"content": safe_token})
     except asyncio.CancelledError:
         if streaming_message_id:
             try:
@@ -2401,66 +2224,18 @@ async def _chat_event_stream(
                     user_id=resolved_user_id,
                     content="".join(full_answer),
                     message_status="failed",
-                    metadata={"error": str(exc)},
+                    metadata={"error": "answer_generation_failed"},
                 )
             except Exception:
                 pass
-        yield sse("error", {"message": str(exc)})
+        yield sse("error", {
+            "message": exc.public_message if isinstance(exc, AllProvidersFailed)
+            else "The answer could not be generated. Please retry.",
+            "retryable": True,
+        })
         return
 
     answer_text = "".join(full_answer).strip()
-    if not answer_text and validate_fresh_answer:
-        answer_text = unavailable_live_answer(decision.live_data_label or "current information")
-        full_answer = [answer_text]
-    if not answer_text:
-        # Some OpenAI-compatible gateways close a streaming response without
-        # emitting delta.content. Retry once through the regular completion
-        # endpoint before reporting an empty answer to the user.
-        yield sse("status", {"message": "Retrying the answer connection...", "stage": "answer"})
-        try:
-            fallback_text = await complete_chat_completion(
-                api_key=settings.openrouter_api_key,
-                model=response_model,
-                messages=messages,
-                max_tokens=settings.openrouter_max_tokens,
-            )
-        except Exception:
-            logger.exception("Non-stream completion retry failed")
-            fallback_text = ""
-        if not fallback_text.strip() and image_content:
-            # Retrieval prompts are intentionally strict and can occasionally
-            # make a vision provider finish without content when an image has
-            # no extracted text. Retry with the pixels and the user's question
-            # only; visual understanding must not depend on OCR/RAG chunks.
-            vision_retry_messages = attach_image_content(
-                [
-                    {
-                        "role": "system",
-                        "content": (
-                            "Inspect the attached image pixels directly. Answer the user's "
-                            "question clearly and accurately. Do not claim that artifact text "
-                            "is missing when the visual itself provides the answer."
-                        ),
-                    },
-                    {"role": "user", "content": question},
-                ],
-                image_content,
-            )
-            try:
-                fallback_text = await complete_chat_completion(
-                    api_key=settings.openrouter_api_key,
-                    model=response_model,
-                    messages=vision_retry_messages,
-                    max_tokens=settings.openrouter_max_tokens,
-                )
-            except Exception:
-                logger.exception("Simplified vision completion retry failed")
-                fallback_text = ""
-        if fallback_text.strip():
-            answer_text = fallback_text.strip()
-            full_answer.append(answer_text)
-            if not validate_fresh_answer:
-                yield sse("token", {"content": answer_text})
     if not answer_text:
         if streaming_message_id:
             try:
@@ -2491,12 +2266,23 @@ async def _chat_event_stream(
                 },
             ]
             try:
-                repaired_answer = await complete_chat_completion(
-                    api_key=settings.openrouter_api_key,
-                    model=response_model,
+                repaired_answer = await llm_router.complete(
                     messages=repair_messages,
                     max_tokens=settings.openrouter_max_tokens,
                 )
+            except AllProvidersFailed as exc:
+                if streaming_message_id:
+                    try:
+                        update_streaming_message(
+                            settings, message_id=streaming_message_id,
+                            user_id=resolved_user_id, content="".join(full_answer),
+                            message_status="failed",
+                            metadata={"error": "answer_repair_failed"},
+                        )
+                    except Exception:
+                        logger.exception("Could not mark failed answer repair")
+                yield sse("error", {"message": exc.public_message, "retryable": True})
+                return
             except Exception:
                 repaired_answer = ""
             answer_text = (
@@ -2546,8 +2332,6 @@ async def _chat_event_stream(
     if web_sources:
         yield sse("answer.sources", {"sources": web_sources})
     followups = await generate_answer_followups(
-        api_key=settings.openrouter_api_key,
-        model=response_model,
         question=question,
         answer=answer_text,
     )

@@ -3,6 +3,13 @@ from fastapi.testclient import TestClient
 
 from app.auth_middleware import AuthContext, require_auth
 from app.routes import query
+from services import llm_router
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def configured_router(monkeypatch):
+    monkeypatch.setattr(llm_router, "status", lambda: [{"provider": "groq"}])
 
 
 def test_query_stream_http_shape(monkeypatch):
@@ -35,7 +42,11 @@ def test_query_stream_http_shape(monkeypatch):
     assert '"type":"done"' in response.text
 
 
-def test_query_stream_http_rejects_missing_openrouter_key(monkeypatch):
+def test_query_stream_http_accepts_missing_legacy_openrouter_key(monkeypatch):
+    async def fake_stream(**_kwargs):
+        yield 'data: {"type":"done"}\n\n'
+
+    monkeypatch.setattr(query, "_chat_event_stream", fake_stream)
     app = FastAPI()
     app.include_router(query.router)
 
@@ -55,8 +66,9 @@ def test_query_stream_http_rejects_missing_openrouter_key(monkeypatch):
         json={"question": "What is TrueMemory?"},
     )
 
-    assert response.status_code == 400
-    assert "OPENROUTER_API_KEY missing" in response.json()["detail"]
+    assert response.status_code == 200
+    assert "OPENROUTER_API_KEY missing" not in response.text
+    assert '"type":"done"' in response.text
 
 
 def test_query_stream_http_reports_stream_construction_failure(monkeypatch):
@@ -114,7 +126,8 @@ def test_query_stream_http_emits_error_event_on_runtime_failure(monkeypatch):
 
     assert response.status_code == 200
     assert '"type": "error"' in response.text or '"type":"error"' in response.text
-    assert "Query stream failed: boom" in response.text
+    assert "boom" not in response.text
+    assert "The answer stream failed" in response.text
 
 
 def test_query_stream_http_reports_unexpected_clean_eof(monkeypatch):
@@ -184,7 +197,7 @@ def test_query_stream_http_accepts_live_chat_payload(monkeypatch):
             "workspace_name": "1",
             "options": {
                 "web_allowed": True,
-                "citations_required": True,
+                "citations_required": False,
                 "max_results": 5,
                 "approved_tool_calls": [],
             },

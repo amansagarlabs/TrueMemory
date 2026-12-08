@@ -5,6 +5,12 @@ import pytest
 
 from app.auth_middleware import AuthContext
 from app.routes import query
+from services import llm_router
+
+
+@pytest.fixture(autouse=True)
+def configured_router(monkeypatch):
+    monkeypatch.setattr(llm_router, "status", lambda: [{"provider": "groq"}])
 
 
 def test_unified_query_forwards_workspace_project_mentions_and_skills(monkeypatch) -> None:
@@ -84,15 +90,12 @@ def test_unified_query_forwards_fast_mode(monkeypatch) -> None:
     assert captured["fast_mode"] is True
 
 
-def test_unified_query_rejects_missing_openrouter_key(monkeypatch) -> None:
+def test_unified_query_accepts_missing_legacy_openrouter_key(monkeypatch) -> None:
     monkeypatch.setattr(query, "get_settings", lambda: type("Settings", (), {"openrouter_api_key": ""})())
     body = query.QueryRequest(question="What is TrueMemory?")
 
-    with pytest.raises(query.HTTPException) as exc_info:
-        asyncio.run(query.query_stream(
-            body,
-            AuthContext(authenticated=True, user={"id": str(uuid4())}),
-        ))
-
-    assert exc_info.value.status_code == 400
-    assert "OPENROUTER_API_KEY missing" in exc_info.value.detail
+    response = asyncio.run(query.query_stream(
+        body,
+        AuthContext(authenticated=True, user={"id": str(uuid4())}),
+    ))
+    assert response.media_type == "text/event-stream"

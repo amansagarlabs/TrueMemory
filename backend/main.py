@@ -26,7 +26,7 @@ load_dotenv(Path(__file__).resolve().parent / ".env", override=True)
 
 from app.config import get_settings
 from app.logging_config import setup_logging
-from app.runtime_config import require_postgres_for_production
+from app.runtime_config import require_postgres_for_production, validate_cors_origins
 from app.routes import auth, chat, coding, health, pipeline, upload, ocr, amancrawl, dashboard, subscriptions, integrations, query, evaluation, knowledge, projects, skills, workspaces, models, memory_api, memory_mcp, ingestion, oauth, truebot
 from services.memory_store import init_memory_store
 from services.memory_hot_cache import ensure_hot_cache_schema
@@ -52,8 +52,7 @@ def _validate_runtime_configuration(settings) -> None:
         missing.append("CLOUDINARY_API_SECRET")
     if not settings.aman_jwt_secret:
         missing.append("AMAN_JWT_SECRET")
-    if not settings.cors_origins or any("localhost" in origin or "127.0.0.1" in origin for origin in settings.cors_origins):
-        raise RuntimeError("production CORS_ORIGINS must contain only explicit public origins")
+    validate_cors_origins(settings.environment, settings.cors_origins)
     if not settings.auth_cookie_secure:
         raise RuntimeError("AUTH_COOKIE_SECURE must be enabled outside development")
     if os.getenv("TrueMemory_ENABLE_TEST_AUTH") == "1":
@@ -67,6 +66,9 @@ async def lifespan(app: FastAPI):
     """Startup / shutdown — Step 7 will connect Milvus here."""
     # Setup structured logging
     setup_logging()
+
+    from services.llm_router import warn_if_unconfigured
+    warn_if_unconfigured()
 
     settings = get_settings()
     _validate_runtime_configuration(settings)
@@ -167,6 +169,8 @@ async def request_observability(request, call_next):
     return response
 
 api.include_router(health.router)
+from app.routes import admin
+api.include_router(admin.router)
 api.include_router(auth.router)
 api.include_router(upload.router)
 api.include_router(ocr.router)
@@ -202,3 +206,5 @@ app = CORSMiddleware(
     allow_headers=["*"],
     expose_headers=["X-Coding-Agent-Run-Id"],
 )
+from app.middleware.request_boundary import PreflightObservability
+app = PreflightObservability(app)

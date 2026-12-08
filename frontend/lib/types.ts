@@ -250,6 +250,8 @@ export type ChatStreamEvent = {
   llm_ms?: number;
   total_ms?: number;
   model?: string;
+  provider?: string;
+  retryable?: boolean;
   answer_length?: number;
   message_id?: string | null;
   route?: QueryRouteDecision;

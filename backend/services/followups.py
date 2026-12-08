@@ -6,7 +6,7 @@ import json
 import logging
 import re
 
-from services.openrouter import complete_chat_completion
+from services import llm_router
 
 logger = logging.getLogger(__name__)
 
@@ -195,8 +195,8 @@ def fallback_followups(question: str, answer: str) -> list[str]:
 
 async def generate_answer_followups(
     *,
-    api_key: str,
-    model: str,
+    api_key: str = "",
+    model: str = "auto",
     question: str,
     answer: str,
 ) -> list[str]:
@@ -226,9 +226,7 @@ async def generate_answer_followups(
         },
     ]
     try:
-        raw = await complete_chat_completion(
-            api_key=api_key,
-            model=model,
+        raw = await llm_router.complete(
             messages=messages,
             max_tokens=180,
         )

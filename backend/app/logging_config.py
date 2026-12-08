@@ -21,6 +21,7 @@ import sys
 import time
 from datetime import UTC, datetime
 from typing import Any
+from services.safe_logging import redact_text
 
 
 class JSONFormatter(logging.Formatter):
@@ -59,11 +60,11 @@ class JSONFormatter(logging.Formatter):
 
         # Add extra fields
         for key in ["status", "method", "path", "tool_name", "tool_call_id",
-                     "memory_id", "provider", "model", "success", "error"]:
+                     "memory_id", "provider", "model", "success", "error", "origin"]:
             if hasattr(record, key):
                 log_entry[key] = getattr(record, key)
 
-        return json.dumps(log_entry, default=str)
+        return redact_text(json.dumps(log_entry, default=str))
 
 
 class TextFormatter(logging.Formatter):
@@ -95,7 +96,7 @@ class TextFormatter(logging.Formatter):
         if record.exc_info and record.exc_info[0] is not None:
             parts.append(self.formatException(record.exc_info))
 
-        return " ".join(parts)
+        return redact_text(" ".join(parts))
 
 
 class SensitiveDataFilter(logging.Filter):

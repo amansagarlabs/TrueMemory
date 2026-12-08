@@ -2365,6 +2365,7 @@ export default function ChatInterface() {
     if (composerScrollRef.current) composerScrollRef.current.scrollTop = 0;
 
     let answer = "";
+    let answerProvider: string | undefined;
     let hasStreamingMessage = false;
     let streamingRenderTimer: number | null = null;
     let serverMessageId: string | null = null;
@@ -2389,6 +2390,7 @@ export default function ChatInterface() {
             role: "assistant",
             content: answer,
             streaming: true,
+            badge: answerProvider,
             showReasoningSummary:
               requestMode === "thinking" || requestMode === "deep-research",
           },
@@ -2433,6 +2435,13 @@ export default function ChatInterface() {
         }
         if (event.type === "status" && event.message) {
           setChatActivityState(activityFromStatus(event.stage, event.message));
+        }
+        if (event.type === "status" && event.provider) {
+          const labels: Record<string, string> = { groq: "Groq", cerebras: "Cerebras", openrouter: "OpenRouter" };
+          answerProvider = `${labels[event.provider] ?? event.provider}${event.model ? ` · ${event.model}` : ""}`;
+          setMessages((previous) => previous.map((message) =>
+            message.id === assistantMessageId ? { ...message, badge: answerProvider } : message,
+          ));
         }
         if (event.type === "request.accepted" && event.conversation_id) {
           const acceptedConversationId = event.conversation_id;
@@ -2585,6 +2594,8 @@ export default function ChatInterface() {
       }
 
       const assistantMessage = buildAssistantMessage(trimmed, answer, assistantMessageId);
+      assistantMessage.badge = answerProvider;
+      assistantMessage.badge = answerProvider;
       const finalAnswerRoute = answerRoute as QueryRouteDecision | null;
       assistantMessage.serverId = serverMessageId ?? undefined;
       assistantMessage.route = finalAnswerRoute ?? undefined;

@@ -16,10 +16,10 @@ from app.routes.chat import (
     ContextMentionRef,
     ImageAttachmentRef,
     _chat_event_stream,
-    _selected_provider_model,
 )
 from services.ag_ui_events import sse
-from services.model_registry import is_local_model
+from services.llm_router import AllProvidersFailed
+from services import llm_router
 from query.models import QueryMode
 
 
@@ -75,6 +75,10 @@ async def query_stream(
     auth: AuthContext = Depends(require_auth),
 ):
     settings = get_settings()
+    if body.options.citations_required or body.options.max_results != 5:
+        raise HTTPException(status_code=422, detail="Custom max_results and citations_required=true are not supported yet.")
+    if not llm_router.status():
+        raise HTTPException(status_code=503, detail="No AI provider is configured. Please contact support.", headers={"Retry-After": "30"})
     logger.info(
         "Query stream request received",
         extra={
@@ -88,19 +92,6 @@ async def query_stream(
             "project_id": str(body.project_id) if body.project_id else None,
         },
     )
-    requested_provider, _ = _selected_provider_model(body.selected_model, settings)
-    provider_configured = (
-        (requested_provider == "openai" and bool(getattr(settings, "openai_api_key", "")))
-        or (requested_provider == "openrouter" and bool(getattr(settings, "openrouter_api_key", "")))
-        or requested_provider in {"ollama", "local"}
-    )
-    if not provider_configured and not is_local_model(body.selected_model):
-        key_name = "OPENAI_API_KEY" if requested_provider == "openai" else "OPENROUTER_API_KEY"
-        raise HTTPException(
-            status_code=400,
-            detail=f"{key_name} missing on the backend; configure the selected provider and retry.",
-        )
-
     mode = body.mode
     question = body.question.strip()
     if not body.options.web_allowed and mode in {
@@ -155,7 +146,7 @@ async def query_stream(
         )
         raise HTTPException(
             status_code=500,
-            detail=f"Query stream initialization failed: {exc}",
+            detail="Query stream initialization failed. Please retry.",
         ) from exc
 
     async def guarded_stream():
@@ -193,7 +184,7 @@ async def query_stream(
                             },
                         )
                     break
-                saw_done = saw_done or _sse_event_type(event) == "done"
+                saw_done = saw_done or _sse_event_type(event) in {"done", "error"}
                 yield event
                 pending = asyncio.create_task(iterator.__anext__())
         except Exception as exc:
@@ -209,10 +200,19 @@ async def query_stream(
                     "project_id": str(body.project_id) if body.project_id else None,
                 },
             )
-            yield sse("error", {"message": f"Query stream failed: {exc}"})
+            yield sse("error", {
+                "message": exc.public_message if isinstance(exc, AllProvidersFailed)
+                else "The answer stream failed. Please retry.",
+                "retryable": True,
+            })
         finally:
             if not pending.done():
                 pending.cancel()
+            try:
+                await pending
+            except (asyncio.CancelledError, Exception):
+                pass
+            await iterator.aclose()
 
     return StreamingResponse(
         guarded_stream(),

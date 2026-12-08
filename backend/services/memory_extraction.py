@@ -194,8 +194,8 @@ async def extract_memories(
     Args:
         text: The text to extract memories from.
         source_type: The source of the text (user_message, assistant_message, tool_result, etc.)
-        api_key: OpenRouter API key for LLM extraction.
-        model: Model to use for extraction.
+        api_key: Legacy argument; router configuration supplies credentials.
+        model: Legacy argument; router configuration selects models.
         conversation_id: Optional conversation context.
         message_id: Optional message context.
         project_id: Optional project context.
@@ -211,16 +211,14 @@ async def extract_memories(
             candidates=[], source=source_type, method="none", success=True
         )
 
-    if api_key and model:
+    from services import llm_router
+    if llm_router.status():
         try:
-            from services.openrouter import complete_chat_completion
-
-            prompt = EXTRACTION_PROMPT.format(text=text[:4000])
+            # JSON examples contain braces; substitute only the text marker.
+            prompt = EXTRACTION_PROMPT.replace("{text}", text[:4000])
             messages = [{"role": "user", "content": prompt}]
 
-            response = await complete_chat_completion(
-                api_key=api_key,
-                model=model,
+            response = await llm_router.complete(
                 messages=messages,
                 max_tokens=1500,
             )

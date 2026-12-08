@@ -135,137 +135,19 @@ export interface Model {
   supports?: Record<string, boolean>;
 }
 
-const OPENROUTER_MODELS: Model[] = [
-  {
-    id: "openrouter-free",
-    name: "OpenRouter Auto",
-    color: "linear-gradient(135deg,#ff8a3d,#f5c542)",
-    provider: "OpenRouter",
-    group: "OpenRouter",
-    caps: ["Free", "Auto", "Vision"],
-    description: "Free router. Picks an available free OpenRouter model for the request.",
-  },
-  {
-    id: "deepseek-v3.2",
-    name: "DeepSeek V3.2",
-    color: "linear-gradient(135deg,#ff6b6b,#ffa500)",
-    provider: "OpenRouter",
-    group: "OpenRouter",
-    caps: ["Free", "OpenRouter"],
-    description: "Free OpenRouter model for general chat and coding.",
-  },
-  {
-    id: "kimi-k2.5",
-    name: "Kimi K2.5",
-    color: "linear-gradient(135deg,#6c63ff,#3ecfcf)",
-    provider: "OpenRouter",
-    group: "OpenRouter",
-    caps: ["Free", "OpenRouter", "Vision"],
-    description: "Free OpenRouter model with vision support.",
-  },
-  {
-    id: "nvidia-nemotron",
-    name: "NVIDIA Nemotron",
-    color: "linear-gradient(135deg,#76b900,#1a1a1a)",
-    provider: "OpenRouter",
-    group: "OpenRouter",
-    caps: ["Free", "OpenRouter"],
-    description: "Free OpenRouter model optimized for larger-context work.",
-  },
-  {
-    id: "gpt-oss-20b",
-    name: "GPT OSS 20B",
-    color: "linear-gradient(135deg,#43b89c,#1a6b52)",
-    provider: "OpenRouter",
-    group: "OpenRouter",
-    caps: ["Open Source", "Free"],
-    description: "Free open-source model available through OpenRouter.",
-  },
-  {
-    id: "gpt-oss-120b",
-    name: "GPT OSS 120B",
-    color: "linear-gradient(135deg,#43b89c,#1a6b52)",
-    provider: "OpenRouter",
-    group: "OpenRouter",
-    caps: ["Open Source", "Free"],
-    description: "Free open-source model available through OpenRouter.",
-  },
-  {
-    id: "grok-4.1-fast",
-    name: "Grok 4.1 Fast",
-    color: "linear-gradient(135deg,#888,#333)",
-    provider: "OpenRouter",
-    group: "OpenRouter",
-    caps: ["Free", "OpenRouter"],
-  },
-  {
-    id: "qwen3-14b",
-    name: "Qwen3-14B",
-    color: "linear-gradient(135deg,#ff9a3c,#e55)",
-    provider: "OpenRouter",
-    group: "OpenRouter",
-    caps: ["Open Source", "Free"],
-    description: "Free open-source model available through OpenRouter.",
-  },
-];
+export const MODEL_PROVIDERS = ["Auto"] as const;
 
-const CONNECTED_PROVIDER_MODELS: Model[] = [
-  {
-    id: "openai-gpt-5.4-mini",
-    modelId: "gpt-5.4-mini",
-    providerId: "openai",
-    name: "GPT-5.4 Mini",
-    color: "linear-gradient(135deg,#8b5cf6,#3b82f6)",
-    provider: "OpenAI",
-    group: "OpenAI",
-    caps: ["Requires OpenAI", "Paid"],
-    disabled: true,
-    description: "Efficient OpenAI model for everyday chat and tools.",
-  },
-  {
-    id: "openai-gpt-5.4-nano",
-    modelId: "gpt-5.4-nano",
-    providerId: "openai",
-    name: "GPT-5.4 Nano",
-    color: "linear-gradient(135deg,#14b8a6,#2563eb)",
-    provider: "OpenAI",
-    group: "OpenAI",
-    caps: ["Requires OpenAI", "Paid", "Tools"],
-    disabled: false,
-    description: "Fast, low-cost OpenAI model for extraction and simple tasks.",
-  },
-  {
-    id: "google-gemini-2.5-flash",
-    name: "Gemini 2.5 Flash",
-    color: "linear-gradient(135deg,#22c55e,#06b6d4)",
-    provider: "Google",
-    group: "Google",
-    caps: ["Requires Google AI", "Paid"],
-    disabled: false,
-    description: "Enable the Google provider to route chat requests to Gemini models.",
-  },
-  {
-    id: "ollama-llama3.1",
-    name: "Llama 3.1",
-    color: "linear-gradient(135deg,#f97316,#a855f7)",
-    provider: "Ollama",
-    group: "Ollama",
-    caps: ["Local", "Open Source"],
-    description: "Run Llama 3.1 through Ollama on this machine.",
-  },
-  {
-    id: "local-qwen2.5",
-    name: "Qwen Local",
-    color: "linear-gradient(135deg,#14b8a6,#0f766e)",
-    provider: "Local",
-    group: "Local",
-    caps: ["Local", "Open Source"],
-    description: "Run the configured Qwen model through Ollama on this machine.",
-  },
-];
+export const MODELS: Model[] = [{
+  id: "auto",
+  modelId: "auto",
+  providerId: "auto",
+  name: "Auto (Groq / Cerebras / OpenRouter)",
+  color: "linear-gradient(135deg,#20a887,#146c5a)",
+  provider: "Auto",
+  group: "Auto",
+  caps: ["Auto"],
+  description: "Uses the first available configured provider, with automatic failover.",
+}];
 
-export const MODEL_PROVIDERS = ["OpenRouter", "OpenAI", "Google", "Ollama", "Local"] as const;
-
-export const MODELS: Model[] = [...OPENROUTER_MODELS, ...CONNECTED_PROVIDER_MODELS];
-
+// Retain the export used by older composer integrations.
 export const OPENROUTER_AUTO_MODEL: Model = MODELS[0];

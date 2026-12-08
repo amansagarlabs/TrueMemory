@@ -24,6 +24,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from psycopg import OperationalError, InterfaceError
 
 logger = logging.getLogger("truememory.exception_handler")
 
@@ -67,7 +68,7 @@ class ErrorClassification:
 
         # Database errors
         if exc_type in ("OperationalError", "IntegrityError", "InterfaceError"):
-            logger.error("database_error", extra={"error_type": exc_type, "error": str(exc)[:200]})
+            logger.error("database_error", extra={"error_type": exc_type})
             return {
                 "error": "database_error",
                 "message": "A database error occurred",
@@ -98,6 +99,21 @@ class ErrorClassification:
 
 def register_exception_handlers(app: FastAPI) -> None:
     """Register global exception handlers on the FastAPI app."""
+
+    @app.exception_handler(OperationalError)
+    @app.exception_handler(InterfaceError)
+    async def database_unavailable_handler(request: Request, exc: Exception) -> JSONResponse:
+        # Typed handlers avoid re-raising ordinary outages as server errors.
+        request_id = getattr(request.state, "request_id", str(uuid4()))
+        logger.error("database_unavailable", extra={
+            "request_id": request_id, "method": request.method,
+            "path": request.url.path, "error_type": type(exc).__name__,
+        })
+        return JSONResponse(status_code=503, content={
+            "error": "database_unavailable",
+            "message": "Service temporarily unavailable. Please retry.",
+            "request_id": request_id, "retryable": True,
+        }, headers={"Retry-After": "5", "X-Request-ID": request_id})
 
     @app.exception_handler(Exception)
     async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -151,7 +167,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=classification["status_code"],
             content=response_body,
-            headers={"X-Request-ID": request_id},
+            headers={"X-Request-ID": request_id, **({"Retry-After": "5"} if classification["status_code"] == 503 else {})},
         )
 
     @app.exception_handler(StarletteHTTPException)
@@ -168,7 +184,7 @@ def register_exception_handlers(app: FastAPI) -> None:
                 "code": "http_error",
                 "retryable": exc.status_code in RETRYABLE_STATUSES,
             },
-            headers={"X-Request-ID": request_id},
+            headers={**(exc.headers or {}), "X-Request-ID": request_id},
         )
 
     @app.exception_handler(RequestValidationError)

@@ -227,11 +227,15 @@ def get_settings() -> Settings:
         resolved_postgres_host = postgres_local_host
         database_mode = "local"
 
+    environment = os.getenv("APP_ENV", os.getenv("ENVIRONMENT", "development")).strip().lower()
+    if environment == "prod":
+        environment = "production"
+
     return Settings(
-        environment=os.getenv("APP_ENV", os.getenv("ENVIRONMENT", "development")).strip().lower(),
+        environment=environment,
         backend_host=os.getenv("BACKEND_HOST", "0.0.0.0"),
         backend_port=int(os.getenv("BACKEND_PORT", "8000")),
-        cors_origins=[o.strip() for o in cors.split(",")],
+        cors_origins=[o.strip().rstrip("/") for o in cors.split(",") if o.strip()],
         milvus_address=os.getenv("MILVUS_ADDRESS", ""),
         milvus_token=os.getenv("MILVUS_TOKEN", ""),
         milvus_collection=os.getenv("MILVUS_COLLECTION_NAME", "pdf_chunks"),

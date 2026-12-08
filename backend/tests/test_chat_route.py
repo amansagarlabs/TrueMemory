@@ -5,7 +5,7 @@ from app.auth_middleware import AuthContext
 from app.routes import chat
 
 
-def test_selected_openrouter_alias_resolves_to_provider_model() -> None:
+def test_selected_legacy_alias_uses_router() -> None:
     settings = type(
         "Settings",
         (),
@@ -17,8 +17,8 @@ def test_selected_openrouter_alias_resolves_to_provider_model() -> None:
     )()
 
     assert chat._selected_provider_model("openrouter::openrouter-free", settings) == (
-        "openrouter",
-        "openrouter/free",
+        "auto",
+        "auto",
     )
 
 

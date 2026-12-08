@@ -49,7 +49,7 @@ async def readiness_check() -> dict[str, object]:
     postgres = check_postgres_connection(settings)
     ingestion_worker = ingestion_worker_is_healthy(settings)
     if not postgres["connected"]:
-        raise HTTPException(status_code=503, detail={"status": "not_ready", "postgres": postgres})
+        raise HTTPException(status_code=503, detail={"status": "not_ready", "dependencies": {"postgres": "not_ready"}}, headers={"Retry-After": "5"})
     return {
         "status": "ready",
         "service": "TrueMemory",
