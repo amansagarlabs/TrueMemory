@@ -140,7 +140,7 @@ def _get_crawl_usage(settings, user_id: str) -> dict[str, dict]:
 
 
 @router.get("/stats")
-async def get_stats(
+def get_stats(
     platform: str = "both",
     auth: AuthContext = Depends(require_auth),
 ):
@@ -215,7 +215,7 @@ async def get_stats(
 
 
 @router.get("/conversations")
-async def get_recent_conversations(
+def get_recent_conversations(
     limit: int = 10,
     auth: AuthContext = Depends(require_auth),
 ):
@@ -238,7 +238,7 @@ async def get_recent_conversations(
 
 
 @router.get("/memories")
-async def get_recent_memories(
+def get_recent_memories(
     limit: int = 10,
     workspace_id: UUID | None = None,
     project_id: UUID | None = None,
@@ -297,7 +297,7 @@ async def get_recent_memories(
 
 
 @router.get("/artifacts")
-async def get_recent_artifacts(
+def get_recent_artifacts(
     limit: int = 10,
     workspace_id: UUID | None = None,
     project_id: UUID | None = None,
@@ -334,7 +334,7 @@ async def get_recent_artifacts(
 
 
 @router.post("/memories/import")
-async def import_memories(
+def import_memories(
     payload: MemoryImportRequest,
     auth: AuthContext = Depends(require_auth),
 ):
@@ -354,7 +354,7 @@ async def import_memories(
 
 
 @router.delete("/memories/{memory_key}")
-async def delete_memory(
+def delete_memory(
     memory_key: str,
     auth: AuthContext = Depends(require_auth),
 ):
@@ -364,7 +364,7 @@ async def delete_memory(
 
 
 @router.patch("/memories/{memory_id}")
-async def patch_memory(
+def patch_memory(
     memory_id: UUID,
     payload: MemoryActionRequest,
     auth: AuthContext = Depends(require_auth),
@@ -390,7 +390,7 @@ async def patch_memory(
 
 
 @router.get("/connections")
-async def get_connections(auth: AuthContext = Depends(require_auth)):
+def get_connections(auth: AuthContext = Depends(require_auth)):
     """Return safe connection metadata; credentials are never exposed."""
     settings = get_settings()
     postgres = check_postgres_connection(settings)

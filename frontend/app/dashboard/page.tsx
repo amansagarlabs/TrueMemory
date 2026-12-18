@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useState, useCallback } from "react";
+import { Fragment, useEffect, useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { loadAuthUser, isAuthenticated } from "@/lib/auth";
@@ -62,6 +62,9 @@ export default function DashboardPage() {
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
   const [fetchErrors, setFetchErrors] = useState<string[]>([]);
 
+  const pendingLoad = useRef<{ platform: Platform; id: number } | null>(null);
+  const loadVersion = useRef(0);
+
   // Keep the first client render identical to the server render, then hydrate auth state.
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -83,34 +86,29 @@ export default function DashboardPage() {
   }, [router]);
 
   const loadData = useCallback(async (showLoading = true) => {
-    if (!user) return;
+    if (!user || pendingLoad.current?.platform === platform) return;
+    const id = ++loadVersion.current;
+    pendingLoad.current = { platform, id };
     if (showLoading) setLoadingData(true);
     setFetchErrors([]);
     try {
-      const [s, c, m] = await Promise.all([
-        fetchDashboardStats(platform).catch((e) => {
-          setFetchErrors((prev) => [...prev, `stats: ${e.message}`]);
-          return null;
-        }),
-        platform === "crawl"
-          ? Promise.resolve([])
-          : fetchRecentConversations(8).catch((e) => {
-              setFetchErrors((prev) => [...prev, `conversations: ${e.message}`]);
-              return [];
-            }),
-        platform === "crawl"
-          ? Promise.resolve([])
-          : fetchRecentMemories(5).catch((e) => {
-              setFetchErrors((prev) => [...prev, `memories: ${e.message}`]);
-              return [];
-            }),
+      const [s, c, m] = await Promise.allSettled([
+        fetchDashboardStats(platform),
+        platform === "crawl" ? Promise.resolve([]) : fetchRecentConversations(8),
+        platform === "crawl" ? Promise.resolve([]) : fetchRecentMemories(5, { strict: true }),
       ]);
-      if (s) setStats(s);
-      setConversations(c);
-      setMemories(m);
-      setLastRefresh(new Date());
+      if (id !== loadVersion.current) return;
+      if (s.status === "fulfilled") setStats(s.value);
+      if (c.status === "fulfilled") setConversations(c.value);
+      if (m.status === "fulfilled") setMemories(m.value);
+      const failed = [s, c, m].filter((result) => result.status === "rejected").length;
+      setFetchErrors(failed ? ["Dashboard data is temporarily unavailable. Please retry shortly."] : []);
+      if (!failed) setLastRefresh(new Date());
     } finally {
-      setLoadingData(false);
+      if (id === loadVersion.current) {
+        pendingLoad.current = null;
+        setLoadingData(false);
+      }
     }
   }, [user, platform]);
 

@@ -80,19 +80,6 @@ function authHeaders(): Record<string, string> {
   };
 }
 
-const EMPTY_STATS: DashboardStats = {
-  conversations: 0,
-  memory_entries: 0,
-  artifacts: 0,
-  crawl_jobs: 0,
-  pages_crawled: 0,
-  crawl_scrape: { used: 0, limit: 0, period: "day", remaining: 0 },
-  crawl_search: { used: 0, limit: 0, period: "day", remaining: 0 },
-  crawl_map: { used: 0, limit: 0, period: "day", remaining: 0 },
-  crawl_crawl: { used: 0, limit: 0, period: "month", remaining: 0 },
-  errors: [],
-};
-
 export async function fetchDashboardStats(platform: "lab" | "crawl" | "both" = "both"): Promise<DashboardStats> {
   const res = await fetch(`${API_URL}/api/dashboard/stats?platform=${platform}`, {
     headers: authHeaders(),
@@ -100,7 +87,7 @@ export async function fetchDashboardStats(platform: "lab" | "crawl" | "both" = "
   });
   if (!res.ok) {
     if (res.status === 401) throw new Error("unauthorized");
-    return EMPTY_STATS;
+    throw new Error("Dashboard stats are temporarily unavailable.");
   }
   return res.json();
 }
@@ -110,8 +97,9 @@ export async function fetchRecentConversations(limit = 10): Promise<Conversation
     headers: authHeaders(),
     cache: "no-store",
   });
-  if (!res.ok) return [];
+  if (!res.ok) throw new Error("Recent conversations are temporarily unavailable.");
   const data = await res.json();
+  if (data.error) throw new Error("Recent conversations are temporarily unavailable.");
   return data.items || [];
 }
 
