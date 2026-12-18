@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const tests = [
+  "tests/pipeline-chat-api.test.ts",
   "tests/chat-errors.test.ts",
   "tests/chat-navigation.test.ts",
   "tests/web-intel-cache.test.ts",

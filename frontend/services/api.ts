@@ -34,83 +34,6 @@ export function isRuntimeQuestion(question: string) {
   return RUNTIME_QUESTION_RE.test(question);
 }
 
-function emitLocalRuntimeAnswer(
-  question: string,
-  timezone: string,
-  onEvent: (event: ChatStreamEvent) => void,
-) {
-  if (!isRuntimeQuestion(question)) return false;
-
-  let resolvedTimezone = timezone || "UTC";
-  const date = new Date();
-  try {
-    // Validate the browser's ICU timezone data before formatting. If the
-    // configured zone is unavailable, UTC is safer than inventing a value.
-    new Intl.DateTimeFormat("en-US", { timeZone: resolvedTimezone }).format(date);
-  } catch {
-    resolvedTimezone = "UTC";
-  }
-
-  const wantsTime = /\btime\b/i.test(question);
-  const wantsDay = /\bday\b/i.test(question) && !/\bdate\b/i.test(question);
-  const dateLabel = new Intl.DateTimeFormat("en-US", {
-    timeZone: resolvedTimezone,
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  }).format(date);
-  const answer = wantsTime
-    ? `It is ${new Intl.DateTimeFormat("en-US", {
-        timeZone: resolvedTimezone,
-        hour: "numeric",
-        minute: "2-digit",
-      }).format(date)} on ${dateLabel} in ${resolvedTimezone}.`
-    : wantsDay
-      ? `Today is ${new Intl.DateTimeFormat("en-US", {
-          timeZone: resolvedTimezone,
-          weekday: "long",
-        }).format(date)} in ${resolvedTimezone}.`
-      : `Today is ${dateLabel} in ${resolvedTimezone}.`;
-
-  onEvent({
-    type: "route.decision",
-    route: {
-      mode: "utility",
-      needs_fresh_data: false,
-      needs_web: false,
-      needs_citations: false,
-      target_urls: [],
-      search_queries: [],
-      reason: "This can be answered from the runtime clock.",
-      reason_code: "runtime_utility_client_fallback",
-      confidence: 1,
-      max_tool_calls: 0,
-      fallback_mode: null,
-      requires_confirmation: false,
-    },
-  });
-  onEvent({
-    type: "plan.created",
-    plan: {
-      route: "utility",
-      steps: [
-        {
-          id: "tool-utility",
-          mode: "utility",
-          label: "Read the runtime clock",
-          status: "complete",
-        },
-      ],
-      max_tool_calls: 0,
-      allows_replan: false,
-    },
-  });
-  onEvent({ type: "token", content: answer });
-  onEvent({ type: "done", web_sources: [] });
-  return true;
-}
-
 export async function checkBackendHealth(): Promise<{
   status: string;
   zilliz_configured: boolean;
@@ -286,6 +209,7 @@ export async function visualizePipeline(
 
   const decoder = new TextDecoder();
   let buffer = "";
+  let completed = false;
 
   while (true) {
     const { done, value } = await reader.read();
@@ -296,14 +220,22 @@ export async function visualizePipeline(
     for (const part of parts) {
       const line = part.trim();
       if (!line.startsWith("data: ")) continue;
+      let event: PipelineEvent;
       try {
-        onEvent(JSON.parse(line.slice(6)) as PipelineEvent);
+        event = JSON.parse(line.slice(6)) as PipelineEvent;
       } catch {
-        /* skip malformed */
+        continue;
       }
+      if (event.type === "error" || (event.type === "step" && event.status === "error")) {
+        await reader.cancel();
+        throw new Error(event.message ?? "File preparation failed. Please try again.");
+      }
+      if (event.type === "complete") completed = true;
+      onEvent(event);
     }
   }
 
+  if (!completed) throw new Error("File preparation stopped before completion. Please try again.");
 }
 
 export async function streamChat(
@@ -449,13 +381,7 @@ export async function streamChat(
     signal: options.signal,
   };
 
-  // Date/time is a zero-tool runtime fact. Resolve it before touching either
-  // the unified or legacy stream so an old frontend/backend process cannot
-  // answer from an outdated model completion.
-  if (emitLocalRuntimeAnswer(preparedInput.question, payload.timezone, onEvent)) {
-    return;
-  }
-
+  // The server clock handler also persists utility turns in chat history.
   const res = await fetch(`${API_URL}/api/v1/query/stream`, requestInit);
 
   if (!res.ok) {

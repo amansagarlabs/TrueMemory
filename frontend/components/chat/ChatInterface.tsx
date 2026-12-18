@@ -2672,9 +2672,6 @@ export default function ChatInterface() {
           [assistantMessage.id]: messageResourceItems,
         }));
       }
-      window.dispatchEvent(
-        new CustomEvent<string>(CHAT_RECENTS_CHANGED_EVENT, { detail: resolvedConversationId }),
-      );
       setManualStatusMessage(
         uploadedDocument
           ? "Your result is ready. Ask anything from the uploaded file."
@@ -2758,6 +2755,10 @@ export default function ChatInterface() {
         setMessages((prev) => [...prev, fallbackAssistant]);
       }
     } finally {
+      // The server may save the user turn before a response fails or is stopped.
+      window.dispatchEvent(
+        new CustomEvent<string>(CHAT_RECENTS_CHANGED_EVENT, { detail: resolvedConversationId }),
+      );
       if (streamingRenderTimer !== null) {
         window.clearTimeout(streamingRenderTimer);
       }

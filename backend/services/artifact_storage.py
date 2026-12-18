@@ -15,6 +15,7 @@ from typing import Any
 
 try:
     import cloudinary
+    import cloudinary.api
     from cloudinary import uploader
 except ModuleNotFoundError:  # pragma: no cover - deployment installs requirements.txt
     cloudinary = None
