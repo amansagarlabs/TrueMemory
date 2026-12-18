@@ -108,7 +108,7 @@ import {
 } from "@/services/agent-skills";
 import { toast } from "sonner";
 import { loadAuthUser } from "@/lib/auth";
-import { getChatFailureMessage, getHistoryFailureMessage, isAIConfigurationError } from "@/lib/chat-errors";
+import { getChatFailureMessage, getHistoryFailureMessage, getImageFailureMessage, isAIConfigurationError } from "@/lib/chat-errors";
 import { loadActiveWorkspaceId, saveActiveWorkspaceId } from "@/lib/workspaces";
 import {
   ACTIVE_PROJECT_CHANGED_EVENT,
@@ -1936,8 +1936,11 @@ export default function ChatInterface() {
   }
 
   async function openConversation(conversationId: string) {
+    // URL and sidebar updates must not reload the conversation already on screen.
+    if (conversationId === activeConversationIdRef.current) return;
     const restoreVersion = ++conversationRestoreVersionRef.current;
     isRestoringConversationRef.current = true;
+    setInlineError(null);
     setLoadingConversationId(conversationId);
     try {
       const items = await fetchConversationMessages(conversationId);
@@ -2039,6 +2042,7 @@ export default function ChatInterface() {
     } catch (error) {
       if (restoreVersion !== conversationRestoreVersionRef.current) return;
       isRestoringConversationRef.current = false;
+      if (conversationId === activeConversationIdRef.current) return;
       setInlineError(getHistoryFailureMessage(error));
     } finally {
       if (restoreVersion === conversationRestoreVersionRef.current) setLoadingConversationId(null);
@@ -2718,7 +2722,7 @@ export default function ChatInterface() {
         });
       }
       const fallbackMessage = hasImageRequest
-        ? "I couldn't analyze this image because the vision provider rejected the request. Check the provider credits or vision model, then retry."
+        ? getImageFailureMessage(message)
         : buildFallbackAssistantMessage(message, Boolean(uploadedDocument));
       const shouldShowInlineBanner = !isProviderFailure(message) && !hasImageRequest;
       const shouldShowConfigurationBanner = isAIConfigurationError(message);

@@ -10,6 +10,17 @@ export function getHistoryFailureMessage(error: unknown) {
   return "Conversation history could not be loaded. Check your connection and try opening the chat again.";
 }
 
+export function getImageFailureMessage(message: string) {
+  if (/durable storage|file storage/i.test(message)) {
+    return "The uploaded image could not be loaded from storage. Please retry shortly.";
+  }
+  if (/attached image|attachment|each image|attached images/i.test(message)) return message;
+  if (/session expired|unauthenticated|no ai provider is configured/i.test(message)) {
+    return getChatFailureMessage(message, false);
+  }
+  return "Image analysis could not be completed. Please retry shortly.";
+}
+
 export function getChatFailureMessage(errorMessage: string, isArtifactChat: boolean) {
   const normalized = errorMessage.toLowerCase();
 

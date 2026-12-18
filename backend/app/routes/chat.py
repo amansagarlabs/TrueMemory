@@ -1110,7 +1110,8 @@ async def _chat_event_stream(
                 user_id=user_id,
             )
         except ImageInputError as exc:
-            yield sse("error", {"message": "The request could not be processed. Please retry.", "retryable": True})
+            logger.warning("Image attachment preparation failed: %s", exc)
+            yield sse("error", {"message": str(exc), "retryable": True})
             return
 
     requested_provider, requested_model_id = _selected_provider_model(
@@ -2038,7 +2039,8 @@ async def _chat_event_stream(
     try:
         messages = attach_image_content(messages, image_content)
     except ImageInputError as exc:
-        yield sse("error", {"message": "The request could not be processed. Please retry.", "retryable": True})
+        logger.warning("Image attachment preparation failed: %s", exc)
+        yield sse("error", {"message": str(exc), "retryable": True})
         return
     llm_start = time.perf_counter()
     stream_guard = StreamingOutputGuard()
